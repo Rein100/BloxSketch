@@ -1,0 +1,26 @@
+// Slint | crates/app/ui/app.slint | window: picks the home or the design screen | all targets
+import "../../render/assets/fonts/Poppins-Regular.ttf";
+import "../../render/assets/fonts/Poppins-Medium.ttf";
+import "../../render/assets/fonts/Poppins-Bold.ttf";
+import { UiState, LayerData } from "state.slint";
+import { HomeView } from "home.slint";
+import { DesignView } from "design.slint";
+
+export { UiState, LayerData }
+
+export component AppWindow inherits Window {
+    title: "BloxSketch";
+    default-font-family: "Poppins";
+    background: #000000;
+    preferred-width: 960px;
+    preferred-height: 540px;
+
+    if UiState.screen == 0: HomeView {
+        width: parent.width;
+        height: parent.height;
+    }
+    if UiState.screen == 1: DesignView {
+        width: parent.width;
+        height: parent.height;
+    }
+}
