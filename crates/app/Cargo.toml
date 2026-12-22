@@ -1,0 +1,68 @@
+[package]
+name = "pocketframe-app"
+description = "BloxSketch app shell: Slint UI on top of pocketframe-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "bloxsketch"
+path = "src/main.rs"
+
+[features]
+default = ["jni-orientation"]
+# Landscape/portrait requests through the JNI call Activity.setRequestedOrientation. Only used on
+# Android at run time, but it compiles (and is tested against a real JVM) on every host.
+jni-orientation = ["dep:jni"]
+
+[dependencies]
+pocketframe-core = { path = "../core" }
+pocketframe-render = { path = "../render" }
+pocketframe-session = { path = "../session" }
+pocketframe-store = { path = "../store" }
+jni = { version = "0.22.5", optional = true }
+
+# Slint 1.17+ needs Rust 1.92; 1.16.1 needs 1.88. Raise both together when the toolchain moves.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "=1.16.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "image-default-formats"] }
+
+# The Android backend always draws with Skia (i-slint-renderer-skia); `renderer-software` is not used there.
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "=1.16.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "image-default-formats"] }
+
+[build-dependencies]
+slint-build = "=1.16.1"
+
+[dev-dependencies]
+# The tests render the UI with the software renderer and drive it with synthetic input.
+slint = { version = "=1.16.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "image-default-formats"] }
+jni = { version = "0.22.5", features = ["invocation"] }
+# Touch input with several fingers is only reachable through the window internals (`process_touch_input`).
+i-slint-core = { version = "=1.16.1", default-features = false, features = ["std"] }
+
+# `cargo apk build --lib --target aarch64-linux-android` reads this table (key names checked against
+# cargo-apk's ndk-build/src/manifest.rs and README on GitHub, main branch). Not built in this session.
+[package.metadata.android]
+package = "dev.bloxsketch.app"
+apk_name = "BloxSketch"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 23
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "BloxSketch"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[package.metadata.android.application.activity]
+# The activity must survive a rotation: design mode rotates the screen on purpose.
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+# Initial orientation; the app changes it at run time (see src/orientation).
+orientation = "portrait"
+launch_mode = "singleTop"
