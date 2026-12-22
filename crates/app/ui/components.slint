@@ -1,0 +1,138 @@
+// Slint | crates/app/ui/components.slint | small reusable controls | all targets
+import { Theme } from "theme.slint";
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: Theme.text;
+    commands: root.d;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+    width: 22px;
+    height: 22px;
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.text;
+    callback clicked();
+    width: Theme.control;
+    height: Theme.control;
+    border-radius: 12px;
+    background: root.active ? Theme.accent-soft : touch.pressed && root.enabled ? Theme.pressed : transparent;
+
+    Icon {
+        d: root.icon;
+        tint: !root.enabled ? Theme.text-faint : root.active ? Theme.accent : root.tint;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A floating rounded container.
+export component Pill inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000090;
+    drop-shadow-offset-y: 3px;
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    // optional second line (for example when the project was last opened)
+    in property <string> detail;
+    callback clicked();
+    min-width: 260px;
+    height: 56px;
+    border-radius: 16px;
+    // text that is too long is cut at the button's edge (the caller shortens long names)
+    clip: true;
+    background: touch.pressed ? #d9832c : Theme.accent;
+
+    VerticalLayout {
+        alignment: center;
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            color: #120a02;
+            font-size: 17px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: #120a02b0;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    min-width: 120px;
+    height: 48px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: touch.pressed ? Theme.accent-soft : transparent;
+
+    Text {
+        text: root.text;
+        color: Theme.accent;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The short message that fades out by itself (UiState.notice).
+export component NoticeBar inherits Pill {
+    in property <string> text;
+    // the widest it may get; the user of the component passes the space it has
+    in property <length> available-width;
+    height: 40px;
+    width: min(root.available-width, notice-text.preferred-width + 32px);
+    background: #2a1e10f2;
+    border-color: Theme.accent;
+
+    notice-text := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
