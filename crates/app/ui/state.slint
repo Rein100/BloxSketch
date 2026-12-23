@@ -1,0 +1,86 @@
+// Slint | crates/app/ui/state.slint | data and callbacks shared between the Slint screens and the Rust shell | all targets
+
+export struct LayerData {
+    name: string,
+    kind: string,
+    depth: int,
+    selected: bool,
+    locked: bool,
+    visible: bool,
+}
+
+export struct RecentData {
+    name: string,
+    subtitle: string,
+}
+
+export global UiState {
+    // 0 = home, 1 = design
+    in property <int> screen: 0;
+    in property <string> project-name;
+    in property <image> canvas;
+    in property <[LayerData]> layers;
+
+    in property <bool> has-selection;
+    in property <string> inspector-title;
+    in property <string> inspector-subtitle;
+    in property <string> inspector-x;
+    in property <string> inspector-y;
+    in property <string> inspector-w;
+    in property <string> inspector-h;
+    in property <string> inspector-opacity;
+
+    in property <bool> hand-tool;
+    in property <bool> multi-select;
+    in property <bool> lock-aspect;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <int> zoom-percent: 100;
+    in property <string> notice;
+
+    // main menu
+    in property <[RecentData]> recents;
+    // false when no project folder could be opened: nothing can be listed or kept
+    in property <bool> storage-available;
+    in property <bool> has-continue;
+    in property <string> continue-title;
+    in property <string> continue-subtitle;
+    // index of the recent-list row that is asking "Delete?", -1 for none
+    in-out property <int> confirm-delete: -1;
+
+    in-out property <bool> panel-open: true;
+    // 0 = layers, 1 = inspector
+    in-out property <int> panel-tab: 0;
+
+    callback open-demo();
+    callback new-project();
+    callback continue-last();
+    callback open-recent(int);
+    callback delete-recent(int);
+    callback close-project();
+    // logical pixels
+    callback canvas-resized(float, float);
+    // phase: 0 down, 1 move, 2 up, 3 cancel; x, y in logical pixels inside the canvas
+    callback canvas-pointer(int, float, float);
+    // x, y, delta-x, delta-y, zoom
+    callback canvas-scroll(float, float, float, float, bool);
+    // centre x, centre y, cumulative scale
+    callback pinch-started(float, float, float);
+    callback pinch-updated(float, float, float);
+    callback pinch-ended();
+    callback pinch-cancelled();
+
+    callback undo();
+    callback redo();
+    callback delete-selection();
+    callback duplicate-selection();
+    callback zoom-in();
+    callback zoom-out();
+    callback fit-all();
+    callback fit-selection();
+    callback set-hand-tool(bool);
+    callback set-multi-select(bool);
+    callback set-lock-aspect(bool);
+    callback layer-tapped(int);
+    callback clear-selection();
+}
