@@ -1,0 +1,17 @@
+[package]
+name = "pocketframe-core"
+description = "Scene graph, layout, undo/redo, project files and Roblox-oriented export for the PocketFrame design editor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+imagesize.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
