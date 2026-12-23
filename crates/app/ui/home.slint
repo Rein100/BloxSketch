@@ -1,0 +1,214 @@
+// Slint | crates/app/ui/home.slint | main menu: logo, continue / new / demo, recent projects | all targets
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { IconButton, NoticeBar, PrimaryButton, SecondaryButton } from "components.slint";
+import { UiState, RecentData } from "state.slint";
+
+// A card of 64px with 8px of air below it (a ListView has no spacing of its own).
+component RecentRowItem inherits Rectangle {
+    in property <RecentData> data;
+    in property <int> index;
+    property <bool> asking: UiState.confirm-delete == root.index;
+    height: 72px;
+
+    card := Rectangle {
+    y: 0px;
+    height: 64px;
+    border-radius: 14px;
+    background: open-touch.pressed ? Theme.pressed : #ffffff0a;
+    border-width: root.asking ? 1px : 0px;
+    border-color: Theme.danger;
+
+    open-touch := TouchArea {
+        enabled: !root.asking;
+        clicked => {
+            UiState.open-recent(root.index);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.asking ? "Delete \"" + root.data.name + "\"?" : root.data.name;
+                color: root.asking ? Theme.danger : Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.asking ? "This cannot be undone." : root.data.subtitle;
+                color: Theme.text-dim;
+                font-size: 12px;
+                vertical-alignment: top;
+            }
+        }
+
+        if !root.asking: IconButton {
+            icon: Icons.trash;
+            tint: Theme.text-dim;
+            y: (parent.height - self.height) / 2;
+            clicked => {
+                UiState.confirm-delete = root.index;
+            }
+        }
+        if root.asking: HorizontalLayout {
+            alignment: end;
+            spacing: 6px;
+            Rectangle {
+                width: 64px;
+                height: 40px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                background: yes-touch.pressed ? #b34a4a : Theme.danger;
+                Text {
+                    text: "Delete";
+                    color: #1a0707;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                yes-touch := TouchArea {
+                    clicked => {
+                        UiState.delete-recent(root.index);
+                    }
+                }
+            }
+            Rectangle {
+                width: 64px;
+                height: 40px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                background: no-touch.pressed ? Theme.pressed : transparent;
+                border-width: 1px;
+                border-color: Theme.panel-border;
+                Text {
+                    text: "Cancel";
+                    color: Theme.text;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                no-touch := TouchArea {
+                    clicked => {
+                        UiState.confirm-delete = -1;
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+component RecentList inherits Rectangle {
+    VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: "Recent projects";
+            color: Theme.text-dim;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        if UiState.recents.length == 0: Text {
+            text: UiState.storage-available ? "Projects you create show up here." : "Projects are not being kept on this device.";
+            color: Theme.text-faint;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if UiState.recents.length > 0: ListView {
+            for item[index] in UiState.recents: RecentRowItem {
+                data: item;
+                index: index;
+            }
+        }
+    }
+}
+
+component Actions inherits VerticalLayout {
+    in property <length> logo-width;
+    spacing: 14px;
+    alignment: center;
+
+    HorizontalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("assets/bloxsketch-logo.jpg");
+            width: root.logo-width;
+            height: self.width * 983 / 1080;
+        }
+    }
+    if UiState.has-continue: PrimaryButton {
+        text: "Continue last project";
+        detail: UiState.continue-title + " · " + UiState.continue-subtitle;
+        height: 64px;
+        clicked => {
+            UiState.continue-last();
+        }
+    }
+    if !UiState.has-continue: PrimaryButton {
+        text: "New project";
+        clicked => {
+            UiState.new-project();
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        if UiState.has-continue: SecondaryButton {
+            text: "New project";
+            horizontal-stretch: 1;
+            clicked => {
+                UiState.new-project();
+            }
+        }
+        SecondaryButton {
+            text: "Demo project";
+            horizontal-stretch: 1;
+            clicked => {
+                UiState.open-demo();
+            }
+        }
+    }
+}
+
+export component HomeView inherits Rectangle {
+    // Pure black: the logo picture has a black background.
+    background: #000000;
+    // Landscape and desktop windows get two columns, phones in portrait one.
+    property <bool> wide: self.width >= 640px && self.width > self.height * 1.15;
+
+    if !root.wide: VerticalLayout {
+        padding: 24px;
+        spacing: 18px;
+        Actions {
+            logo-width: min(root.width - 48px, root.height * 0.3, 360px);
+            vertical-stretch: 0;
+        }
+        RecentList {
+            vertical-stretch: 1;
+        }
+    }
+    if root.wide: HorizontalLayout {
+        padding: 32px;
+        spacing: 40px;
+        Actions {
+            logo-width: min(root.width * 0.34, root.height * 0.5, 380px);
+            horizontal-stretch: 1;
+        }
+        RecentList {
+            horizontal-stretch: 1;
+        }
+    }
+
+    if UiState.notice != "": NoticeBar {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+        text: UiState.notice;
+        available-width: parent.width - 48px;
+    }
+}
