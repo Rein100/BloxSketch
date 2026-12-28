@@ -1,0 +1,12 @@
+[package]
+name = "pocketframe-session"
+description = "Editor session for PocketFrame: pointer gestures (tap, drag, pinch, pan, marquee, resize), camera, selection and undo on top of core and render"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pocketframe-core = { path = "../core" }
+pocketframe-render = { path = "../render" }
+serde.workspace = true
