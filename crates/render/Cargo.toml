@@ -1,0 +1,17 @@
+[package]
+name = "pocketframe-render"
+description = "Camera, display list, hit-testing, selection and a CPU reference rasterizer for the PocketFrame design editor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["bundled-fonts"]
+# Embeds Poppins (SIL OFL 1.1, see assets/fonts) so text measures and renders the same on every device.
+bundled-fonts = []
+
+[dependencies]
+pocketframe-core = { path = "../core" }
+serde.workspace = true
+flate2.workspace = true
