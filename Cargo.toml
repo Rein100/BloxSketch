@@ -15,3 +15,10 @@ thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 imagesize = "0.13"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+# What phones get (`cargo apk build --release`): optimised code, which the CPU rasterizer needs, and no
+# symbol tables or debug info. A debug APK is many times bigger and slower. No `lto` here: Cargo skips
+# it for a crate built as both `lib` and `cdylib`, as the app is.
+[profile.release]
+strip = true
+codegen-units = 1
