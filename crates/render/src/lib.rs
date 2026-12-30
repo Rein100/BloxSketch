@@ -25,7 +25,8 @@ pub use display::{Color, DisplayItem, DisplayList};
 pub use geom::{Point, RectExt};
 pub use raster::Pixmap;
 pub use render::{
-    frame_previews, render_canvas, render_screen, render_viewport, RenderError, RenderOutput,
+    draw_scene, frame_previews, render_canvas, render_screen, render_viewport, viewport_scene,
+    RenderError, RenderOutput,
 };
 pub use selection::Selection;
 pub use text::FontBook;
