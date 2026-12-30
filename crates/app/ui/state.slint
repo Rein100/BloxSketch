@@ -14,7 +14,21 @@ export struct RecentData {
     subtitle: string,
 }
 
+// One rectangle of the selection chrome (outline, handle, marquee), in pixels inside the canvas.
+export struct OverlayData {
+    left: length,
+    top: length,
+    box-width: length,
+    box-height: length,
+    radius: length,
+    border: length,
+    border-color: color,
+    fill: color,
+}
+
 export global UiState {
+    in property <[OverlayData]> overlay;
+
     // 0 = home, 1 = design
     in property <int> screen: 0;
     in property <string> project-name;
