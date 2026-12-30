@@ -4,10 +4,11 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
-    VecModel,
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    Timer, TimerMode, VecModel,
 };
 
+use crate::chrome::OverlayBox;
 use crate::controller::{AppController, Frame, Inspector, LayerRow, PointerPhase, Screen, Toolbar};
 use crate::menu::{shorten, HomeData};
 use crate::orientation::OrientationControl;
@@ -19,15 +20,16 @@ slint::include_modules!();
 /// pointer events costs one render. Uncalibrated.
 const FRAME_DELAY: Duration = Duration::from_millis(8);
 const NOTICE_DURATION: Duration = Duration::from_millis(3000);
-/// Changes are written this long after the first one that is not saved yet, so a drag costs one write.
 /// The name in the "Continue last project" button is cut to this many characters.
 const CONTINUE_NAME_CHARS: usize = 26;
+/// Changes are written this long after the first one that is not saved yet, so a drag costs one write.
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(2000);
 
 struct Inner {
     window: AppWindow,
     controller: RefCell<AppController>,
     layers: Rc<VecModel<LayerData>>,
+    overlay: Rc<VecModel<OverlayData>>,
     recents: Rc<VecModel<RecentData>>,
     frame_timer: Timer,
     notice_timer: Timer,
@@ -49,15 +51,18 @@ impl AppShell {
         let window = AppWindow::new()?;
         let layers = Rc::new(VecModel::<LayerData>::default());
         let recents = Rc::new(VecModel::<RecentData>::default());
+        let overlay = Rc::new(VecModel::<OverlayData>::default());
         {
             let state = window.global::<UiState>();
             state.set_layers(ModelRc::from(layers.clone()));
             state.set_recents(ModelRc::from(recents.clone()));
+            state.set_overlay(ModelRc::from(overlay.clone()));
         }
         let inner = Rc::new_cyclic(|me| Inner {
             window,
             controller: RefCell::new(AppController::new(orientation, storage)),
             layers,
+            overlay,
             recents,
             frame_timer: Timer::default(),
             notice_timer: Timer::default(),
@@ -294,7 +299,7 @@ impl Inner {
             let screen = controller.screen();
             let design = screen == Screen::Design;
             let frame = if dirty.frame && design {
-                Some(controller.render_frame())
+                Some((controller.render_frame(), controller.overlay()))
             } else {
                 None
             };
@@ -326,17 +331,22 @@ impl Inner {
             state.set_screen(if screen == Screen::Design { 1 } else { 0 });
             if screen == Screen::Home {
                 state.set_canvas(Image::default());
+                self.apply_overlay(Vec::new());
             }
         }
         let mut notice = notice;
-        match frame {
-            Some(Ok(frame)) => {
-                if let Some(image) = image_from_frame(&frame) {
-                    state.set_canvas(image);
+        if let Some((picture, overlay)) = frame {
+            match picture {
+                Ok(Some(frame)) => {
+                    if let Some(image) = image_from_frame(&frame) {
+                        state.set_canvas(image);
+                    }
                 }
+                // the picture on the canvas is still right
+                Ok(None) => {}
+                Err(error) => notice = Some(format!("Drawing failed: {error}")),
             }
-            Some(Err(error)) => notice = Some(format!("Drawing failed: {error}")),
-            None => {}
+            self.apply_overlay(overlay);
         }
         if let Some(panels) = panels {
             self.apply_panels(&state, panels);
@@ -366,6 +376,31 @@ impl Inner {
                             .set_notice(SharedString::new());
                     }
                 });
+        }
+    }
+
+    /// Updates the selection rectangles, reusing the elements when their number did not change.
+    fn apply_overlay(&self, boxes: Vec<OverlayBox>) {
+        let data = |b: &OverlayBox| {
+            let color = |c: [u8; 4]| Color::from_argb_u8(c[3], c[0], c[1], c[2]);
+            OverlayData {
+                left: b.left,
+                top: b.top,
+                box_width: b.width,
+                box_height: b.height,
+                radius: b.radius,
+                border: b.border,
+                border_color: color(b.border_color),
+                fill: color(b.fill),
+            }
+        };
+        if self.overlay.row_count() == boxes.len() {
+            for (row, item) in boxes.iter().enumerate() {
+                self.overlay.set_row_data(row, data(item));
+            }
+        } else {
+            self.overlay
+                .set_vec(boxes.iter().map(data).collect::<Vec<_>>());
         }
     }
 
