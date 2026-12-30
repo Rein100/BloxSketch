@@ -187,7 +187,18 @@ export component DesignView inherits Rectangle {
             width: parent.width;
             height: parent.height;
             image-fit: fill;
-            image-rendering: pixelated;
+        }
+
+        // Selection outlines and handles sit on top of the picture, so selecting does not redraw it.
+        for item in UiState.overlay: Rectangle {
+            x: item.left;
+            y: item.top;
+            width: item.box-width;
+            height: item.box-height;
+            border-radius: item.radius;
+            border-width: item.border;
+            border-color: item.border-color;
+            background: item.fill;
         }
 
         ScaleRotateGestureHandler {
