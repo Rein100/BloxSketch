@@ -7,12 +7,16 @@ use pocketframe_core::geometry::Size;
 use pocketframe_core::node::NodeId;
 use pocketframe_core::sample::sample_document;
 use pocketframe_core::{Document, Editor};
-use pocketframe_render::{Camera, FontBook, Point};
+use pocketframe_render::render::CANVAS_BACKGROUND;
+use pocketframe_render::{
+    draw_scene, viewport_scene, Camera, DisplayList, FontBook, Pixmap, Point,
+};
 use pocketframe_session::{
     EditorSession, GestureConfig, InputEvent, PointerId, Tool, Update, ViewState,
 };
 use pocketframe_store::{ProjectId, ProjectStore, StoreError};
 
+use crate::chrome::{overlay_boxes, OverlayBox};
 use crate::menu::{blank_project, format_age, next_untitled_name, HomeData, HomeRow, DEMO_NAME};
 use crate::orientation::{OrientationControl, ScreenOrientation};
 use crate::pinch::{PinchBridge, PinchScale};
@@ -23,6 +27,10 @@ use crate::storage::Storage;
 pub const MAX_CANVAS_SIDE_PX: f32 = 8192.0;
 /// The layers list stops here; deeper documents are cut off rather than building an unbounded model.
 pub const MAX_LAYER_ROWS: usize = 4000;
+/// While a finger is down and the picture changes from frame to frame (dragging, panning, pinching)
+/// it is drawn at this fraction of the screen's resolution, a quarter of the pixels at 0.5, and drawn
+/// sharp again when the finger lifts. Untuned.
+pub const DRAG_RENDER_SCALE: f32 = 0.5;
 const MIN_DPR: f32 = 0.5;
 const MAX_DPR: f32 = 8.0;
 /// The one real pointer (mouse or the first touch). Pinch uses the ids in `pinch::PINCH_POINTERS`.
@@ -78,6 +86,15 @@ enum ViewLayout {
     Restore(Camera),
     /// The person has taken over; resizes keep the centre of the view.
     Free,
+}
+
+/// What the canvas shows at the moment, to know when it has to be drawn again.
+struct Shown {
+    list: DisplayList,
+    camera: Camera,
+    viewport: (u32, u32),
+    /// Drawn at `DRAG_RENDER_SCALE`.
+    reduced: bool,
 }
 
 /// One finished canvas picture: straight-alpha RGBA8, `width * height * 4` bytes.
@@ -142,6 +159,9 @@ pub struct AppController {
     /// Set when closing failed to save once; the next close leaves without saving.
     close_unsaved_armed: bool,
     home_ids: Vec<ProjectId>,
+    /// The pixel buffer of the last picture, kept so that a frame does not allocate one.
+    surface: Option<Pixmap>,
+    shown: Option<Shown>,
     multi_select: bool,
     lock_aspect: bool,
     pinch: PinchBridge,
@@ -183,6 +203,8 @@ impl AppController {
             unsaved_view: false,
             close_unsaved_armed: false,
             home_ids: Vec::new(),
+            surface: None,
+            shown: None,
             multi_select: false,
             lock_aspect: false,
             pinch: PinchBridge::new(PinchScale::for_target()),
@@ -364,6 +386,7 @@ impl AppController {
         self.unsaved_document = false;
         self.unsaved_view = selection_pruned && self.current.is_some();
         self.close_unsaved_armed = false;
+        self.shown = None;
         self.reset_pointer_state();
         self.screen = Screen::Design;
         self.request_orientation(ScreenOrientation::Landscape);
@@ -400,6 +423,8 @@ impl AppController {
         self.unsaved_view = false;
         self.close_unsaved_armed = false;
         self.layer_ids.clear();
+        self.shown = None;
+        self.surface = None;
         self.screen = Screen::Home;
         self.request_orientation(ScreenOrientation::Portrait);
         self.dirty.screen = true;
@@ -799,6 +824,13 @@ impl AppController {
     // ----- what the shell shows -----------------------------------------------------------------
 
     pub fn take_dirty(&mut self) -> Dirty {
+        // A picture drawn at reduced resolution is drawn sharp once no finger is down.
+        let sharpen = self.shown.as_ref().is_some_and(|shown| shown.reduced)
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.gesture_active());
+        self.dirty.frame |= sharpen;
         std::mem::take(&mut self.dirty)
     }
 
@@ -811,17 +843,69 @@ impl AppController {
         self.dirty.notice = true;
     }
 
-    pub fn render_frame(&self) -> Result<Frame, String> {
+    /// The picture of the screens, or `None` when the one the canvas already has is still right: a
+    /// tap that only selects something changes the overlay, not the picture.
+    pub fn render_frame(&mut self) -> Result<Option<Frame>, String> {
         let session = self
             .session
             .as_ref()
             .ok_or_else(|| "no project is open".to_string())?;
-        let output = session.render(&self.fonts).map_err(|e| e.to_string())?;
-        Ok(Frame {
-            width: output.pixmap.width(),
-            height: output.pixmap.height(),
-            rgba: output.pixmap.to_rgba8(),
-        })
+        let pixels = |v: f32| v.round().clamp(1.0, MAX_CANVAS_SIDE_PX) as u32;
+        let viewport = session.viewport();
+        let full = (pixels(viewport.w), pixels(viewport.h));
+        let camera = session.camera();
+        let list = viewport_scene(session.document(), &camera, full.0, full.1, &self.fonts);
+        let touching = session.gesture_active();
+        let up_to_date = self.shown.as_ref().is_some_and(|shown| {
+            (touching || !shown.reduced)
+                && shown.camera == camera
+                && shown.viewport == full
+                && shown.list == list
+        });
+        if up_to_date {
+            return Ok(None);
+        }
+        // The first picture of a project is always sharp.
+        let reduced = touching && self.shown.is_some();
+        let scale = if reduced { DRAG_RENDER_SCALE } else { 1.0 };
+        let (width, height) = (pixels(full.0 as f32 * scale), pixels(full.1 as f32 * scale));
+        let mut surface = match self.surface.take() {
+            Some(surface) if surface.width() == width && surface.height() == height => surface,
+            _ => Pixmap::new(width, height).map_err(|e| e.to_string())?,
+        };
+        let drawn_with = Camera {
+            zoom: camera.zoom * scale,
+            ..camera
+        };
+        draw_scene(
+            &mut surface,
+            session.document(),
+            &list,
+            &drawn_with,
+            CANVAS_BACKGROUND,
+            &self.fonts,
+        );
+        let frame = Frame {
+            width,
+            height,
+            rgba: surface.to_rgba8(),
+        };
+        self.surface = Some(surface);
+        self.shown = Some(Shown {
+            list,
+            camera,
+            viewport: full,
+            reduced,
+        });
+        Ok(Some(frame))
+    }
+
+    /// Selection outlines, handles and marquee, in logical pixels inside the canvas.
+    pub fn overlay(&self) -> Vec<OverlayBox> {
+        match self.session.as_ref() {
+            Some(session) => overlay_boxes(&session.overlay(), self.dpr),
+            None => Vec::new(),
+        }
     }
 
     /// The layers list, document order (screens first, children below their parent). Remembers the ids
