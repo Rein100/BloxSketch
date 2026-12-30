@@ -7,7 +7,7 @@ use pocketframe_core::geometry::{Rect, Size};
 use pocketframe_core::node::NodeId;
 
 use crate::camera::{Camera, MIN_ZOOM};
-use crate::display::Color;
+use crate::display::{Color, DisplayList};
 use crate::geom::RectExt;
 use crate::image::ImageCache;
 use crate::overlay::selection_overlay;
@@ -231,6 +231,52 @@ fn pixel_size(width: f32, height: f32, scale: f32) -> (u32, u32) {
     (to_pixels(width), to_pixels(height))
 }
 
+fn scene_in_view(
+    doc: &Document,
+    roots: &[NodeId],
+    camera: &Camera,
+    width: u32,
+    height: u32,
+    fonts: &FontBook,
+) -> DisplayList {
+    let visible = camera.visible_world_rect(Size::new(width as f32, height as f32));
+    build_display_list(
+        doc,
+        roots,
+        fonts,
+        &SceneOptions {
+            cull: Some(visible.inflate(1.0)),
+        },
+    )
+}
+
+/// The screens a `width` x `height` viewport shows, without any selection chrome. Cheap compared to
+/// drawing it: an editor can compare it with the list it drew last and skip the drawing.
+pub fn viewport_scene(
+    doc: &Document,
+    camera: &Camera,
+    width: u32,
+    height: u32,
+    fonts: &FontBook,
+) -> DisplayList {
+    scene_in_view(doc, doc.roots(), camera, width, height, fonts)
+}
+
+/// Draws a [`viewport_scene`] into `pixmap` (its size is the viewport), replacing what was there.
+/// `background` should be opaque.
+pub fn draw_scene(
+    pixmap: &mut Pixmap,
+    doc: &Document,
+    list: &DisplayList,
+    camera: &Camera,
+    background: Color,
+    fonts: &FontBook,
+) {
+    pixmap.clear(background);
+    let mut images = ImageCache::new(doc);
+    draw_display_list(pixmap, list, camera, fonts, &mut images);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_roots(
     doc: &Document,
@@ -239,22 +285,14 @@ fn render_roots(
     width: u32,
     height: u32,
     background: Option<Color>,
-    overlay: Option<crate::display::DisplayList>,
+    overlay: Option<DisplayList>,
     fonts: &FontBook,
 ) -> Result<RenderOutput, RenderError> {
     let mut pixmap = Pixmap::new(width, height)?;
     if let Some(color) = background {
         pixmap.clear(color);
     }
-    let visible = camera.visible_world_rect(Size::new(width as f32, height as f32));
-    let list = build_display_list(
-        doc,
-        roots,
-        fonts,
-        &SceneOptions {
-            cull: Some(visible.inflate(1.0)),
-        },
-    );
+    let list = scene_in_view(doc, roots, camera, width, height, fonts);
     let mut images = ImageCache::new(doc);
     draw_display_list(&mut pixmap, &list, camera, fonts, &mut images);
     if let Some(overlay) = overlay {
