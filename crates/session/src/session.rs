@@ -11,12 +11,12 @@ use pocketframe_render::hit::{
     hit_test_touch, nodes_in_rect, resolve_scope, HitScope, MarqueeMode,
 };
 use pocketframe_render::overlay::{
-    selection_bounds_screen, HANDLE_SIZE_PT, HANDLE_TOUCH_RADIUS_PT,
+    selection_bounds_screen, selection_overlay, HANDLE_SIZE_PT, HANDLE_TOUCH_RADIUS_PT,
 };
 use pocketframe_render::render::{render_viewport, ViewportRequest, CANVAS_BACKGROUND};
 use pocketframe_render::scene::world_rect;
 use pocketframe_render::selection::{hit_handle, resize_rect, Handle, ResizeOptions, Selection};
-use pocketframe_render::{FontBook, Point, RectExt, RenderError, RenderOutput};
+use pocketframe_render::{DisplayList, FontBook, Point, RectExt, RenderError, RenderOutput};
 use serde::{Deserialize, Serialize};
 
 use crate::input::{GestureConfig, InputEvent, PointerId, Tool};
@@ -455,6 +455,18 @@ impl EditorSession {
             dpr: self.config.dpr,
         };
         render_viewport(self.editor.document(), &request, fonts)
+    }
+
+    /// Selection outlines, resize handles and the marquee in device pixels, for a host that draws
+    /// them on top of the picture itself (so that selecting does not redraw the screens).
+    pub fn overlay(&self) -> DisplayList {
+        selection_overlay(
+            self.editor.document(),
+            &self.selection,
+            &self.camera,
+            self.config.dpr,
+            self.marquee,
+        )
     }
 
     // ----- pointer handling --------------------------------------------------------------------
