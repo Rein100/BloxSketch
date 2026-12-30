@@ -45,12 +45,14 @@ jni = { version = "0.22.5", features = ["invocation"] }
 # Touch input with several fingers is only reachable through the window internals (`process_touch_input`).
 i-slint-core = { version = "=1.16.1", default-features = false, features = ["std"] }
 
-# `cargo apk build --lib --target aarch64-linux-android` reads this table (key names checked against
-# cargo-apk's ndk-build/src/manifest.rs and README on GitHub, main branch). Not built in this session.
+# `cargo apk build --release --lib --target aarch64-linux-android` reads this table (key names checked
+# against cargo-apk 0.10.0 and ndk-build 0.10.0). No Android build can be run where this was written.
 [package.metadata.android]
 package = "dev.bloxsketch.app"
 apk_name = "BloxSketch"
 build_targets = ["aarch64-linux-android"]
+# Also strips debug info from the NDK libraries that get packed next to ours.
+strip = "strip"
 
 [package.metadata.android.sdk]
 min_sdk_version = 23
