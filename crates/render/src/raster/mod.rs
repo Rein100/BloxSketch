@@ -9,6 +9,7 @@ mod glyph;
 pub(crate) mod shape;
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use pocketframe_core::geometry::Rect;
@@ -107,27 +108,20 @@ impl Pixmap {
 
     /// Straight-alpha 8-bit RGBA of one pixel; zeros outside the image.
     pub fn pixel_rgba8(&self, x: u32, y: u32) -> [u8; 4] {
-        let p = self.pixel(x, y);
-        let alpha = p[3].clamp(0.0, 1.0);
-        if alpha <= 0.0 {
-            return [0; 4];
-        }
-        let channel = |c: f32| ((c / alpha).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        [
-            channel(p[0]),
-            channel(p[1]),
-            channel(p[2]),
-            (alpha * 255.0 + 0.5) as u8,
-        ]
+        straight_rgba8(self.pixel(x, y))
     }
 
     /// Straight-alpha 8-bit RGBA of the whole image.
     pub fn to_rgba8(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.data.len());
-        for y in 0..self.height {
-            for x in 0..self.width {
-                out.extend_from_slice(&self.pixel_rgba8(x, y));
+        // Almost every pixel of the editor canvas is opaque, where straight and premultiplied are the
+        // same: convert the channels as one flat array (the compiler vectorizes it), then redo the
+        // pixels that are not. This runs for every screen pixel of every frame.
+        let mut out: Vec<u8> = self.data.iter().map(|&value| unit_to_byte(value)).collect();
+        for (pixel, bytes) in self.data.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+            if pixel[3] >= 1.0 {
+                continue;
             }
+            bytes.copy_from_slice(&straight_rgba8([pixel[0], pixel[1], pixel[2], pixel[3]]));
         }
         out
     }
@@ -144,6 +138,52 @@ impl Pixmap {
             pixel[channel] = source[channel] * coverage + pixel[channel] * inverse;
         }
     }
+}
+
+/// 0..=1 to 0..=255, rounded to nearest; NaN is 0. Written with comparisons so it vectorizes.
+fn unit_to_byte(value: f32) -> u8 {
+    let scaled = value * 255.0 + 0.5;
+    let scaled = if scaled > 0.0 { scaled } else { 0.0 };
+    let scaled = if scaled < 255.0 { scaled } else { 255.0 };
+    scaled as i32 as u8
+}
+
+/// Premultiplied `f32` to straight-alpha bytes.
+fn straight_rgba8(p: [f32; 4]) -> [u8; 4] {
+    if p[3] >= 1.0 {
+        return [
+            unit_to_byte(p[0]),
+            unit_to_byte(p[1]),
+            unit_to_byte(p[2]),
+            255,
+        ];
+    }
+    let alpha = p[3].clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return [0; 4];
+    }
+    [
+        unit_to_byte(p[0] / alpha),
+        unit_to_byte(p[1] / alpha),
+        unit_to_byte(p[2] / alpha),
+        (alpha * 255.0 + 0.5) as u8,
+    ]
+}
+
+/// Pixels `(x0, y0, x1, y1)` (end exclusive) that `shape` is sure to cover completely. May be smaller
+/// than the true set (rounded shapes only report an inner box); `None` when there is none to report.
+fn fully_covered(shape: &Shape) -> Option<(i64, i64, i64, i64)> {
+    let inner = if shape.is_sharp_rect() {
+        shape.bounds()
+    } else {
+        opaque_core(shape)?
+    };
+    Some((
+        inner.x.ceil() as i64,
+        inner.y.ceil() as i64,
+        inner.right().floor() as i64,
+        inner.bottom().floor() as i64,
+    ))
 }
 
 /// Draws `list` with the given camera (world -> device: `(p - camera) * zoom`). An overlay list in
@@ -307,19 +347,74 @@ impl Painter<'_, '_> {
         let Some((x0, y0, x1, y1)) = self.region(&shape.bounds(), &clip) else {
             return;
         };
+        // Most pixels of a screen or card are well inside the shape and inside every clip.
+        let mut full = fully_covered(shape);
+        for clip_shape in &self.clips {
+            full = full
+                .zip(fully_covered(clip_shape))
+                .map(|(a, b)| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)));
+        }
         for y in y0..y1 {
-            for x in x0..x1 {
-                let (xi, yi) = (x as i32, y as i32);
-                let coverage = shape_coverage(shape, xi, yi);
-                if coverage <= 0.0 {
-                    continue;
+            let span = full
+                .filter(|f| (f.1..f.3).contains(&(y as i64)))
+                .map(|f| {
+                    (
+                        f.0.clamp(x0 as i64, x1 as i64) as usize,
+                        f.2.clamp(x0 as i64, x1 as i64) as usize,
+                    )
+                })
+                .filter(|(from, to)| from < to);
+            match span {
+                Some((from, to)) => {
+                    self.fill_edge(shape, paint, &clip, y, x0..from);
+                    self.fill_interior(paint, y, from..to);
+                    self.fill_edge(shape, paint, &clip, y, to..x1);
                 }
-                let coverage = coverage * clip.coverage(xi, yi);
-                if coverage <= 0.0 {
-                    continue;
+                None => self.fill_edge(shape, paint, &clip, y, x0..x1),
+            }
+        }
+    }
+
+    /// Pixels that need their coverage worked out one by one.
+    fn fill_edge(
+        &mut self,
+        shape: &Shape,
+        paint: &DevicePaint,
+        clip: &ClipMask,
+        y: usize,
+        xs: Range<usize>,
+    ) {
+        for x in xs {
+            let (xi, yi) = (x as i32, y as i32);
+            let coverage = shape_coverage(shape, xi, yi);
+            if coverage <= 0.0 {
+                continue;
+            }
+            let coverage = coverage * clip.coverage(xi, yi);
+            if coverage <= 0.0 {
+                continue;
+            }
+            let source = paint.at(x as f32 + 0.5, y as f32 + 0.5);
+            self.pixmap.blend(x, y, source, coverage);
+        }
+    }
+
+    /// Pixels with coverage 1. An opaque colour simply replaces what was there.
+    fn fill_interior(&mut self, paint: &DevicePaint, y: usize, xs: Range<usize>) {
+        match paint {
+            DevicePaint::Solid(color) if color[3] >= 1.0 => {
+                let row = y * self.pixmap.width as usize;
+                for pixel in
+                    self.pixmap.data[(row + xs.start) * 4..(row + xs.end) * 4].chunks_exact_mut(4)
+                {
+                    pixel.copy_from_slice(color);
                 }
-                let source = paint.at(x as f32 + 0.5, y as f32 + 0.5);
-                self.pixmap.blend(x, y, source, coverage);
+            }
+            _ => {
+                for x in xs {
+                    let source = paint.at(x as f32 + 0.5, y as f32 + 0.5);
+                    self.pixmap.blend(x, y, source, 1.0);
+                }
             }
         }
     }
@@ -896,5 +991,117 @@ mod tests {
             "{sheared_top} vs {upright_top}"
         );
         assert!(sheared_top > sheared_bottom + 5.0);
+    }
+
+    /// The interior shortcut in `fill` must give exactly the pixels of the per-pixel coverage path.
+    #[test]
+    fn the_interior_shortcut_matches_coverage_pixel_by_pixel() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move |from: f32, to: f32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            from + (seed % 100_000) as f32 / 100_000.0 * (to - from)
+        };
+        const SIZE: u32 = 72;
+        let background = Color::new(0.2, 0.2, 0.2, 1.0);
+        for round in 0..600_u32 {
+            let mut shape_of = |kind: u32| {
+                let rect = Rect::new(
+                    next(-12.0, 50.0),
+                    next(-12.0, 50.0),
+                    next(0.3, 90.0),
+                    next(0.3, 90.0),
+                );
+                match kind % 3 {
+                    0 => Shape::rect(rect),
+                    1 => Shape::Rect {
+                        rect,
+                        radius: next(0.0, 30.0),
+                    },
+                    _ => Shape::Ellipse { rect },
+                }
+            };
+            let shape = shape_of(round);
+            let clips: Vec<Shape> = (0..round / 3 % 3)
+                .map(|i| shape_of(round / 7 + i))
+                .collect();
+            let color = Color::new(0.9, 0.4, 0.1, if round % 2 == 0 { 1.0 } else { 0.55 });
+            let gradient = LinearGradient {
+                start: Point::new(0.0, 0.0),
+                end: Point::new(60.0, 40.0),
+                stops: vec![
+                    ColorStop { pos: 0.0, color },
+                    ColorStop {
+                        pos: 1.0,
+                        color: Color::WHITE,
+                    },
+                ],
+            };
+            let paint = if round % 5 == 0 {
+                Paint::Linear(gradient.clone())
+            } else {
+                solid(color)
+            };
+
+            let mut fast = Pixmap::new(SIZE, SIZE).unwrap();
+            fast.clear(background);
+            let mut items: Vec<DisplayItem> = clips
+                .iter()
+                .map(|clip| DisplayItem::PushClip { shape: *clip })
+                .collect();
+            items.push(DisplayItem::Fill {
+                node: NodeId(1),
+                shape,
+                paint,
+            });
+            draw(&mut fast, items, Camera::IDENTITY);
+
+            let mut slow = Pixmap::new(SIZE, SIZE).unwrap();
+            slow.clear(background);
+            let mask = ClipMask::new(&clips);
+            let device_paint = if round % 5 == 0 {
+                DevicePaint::Gradient(GradientEval::new(&gradient, |p| p))
+            } else {
+                DevicePaint::Solid(color.premultiplied())
+            };
+            // the same pixel region `fill` visits
+            if let Some(wanted) = shape.bounds().inflate(1.0).intersection(&mask.bounds) {
+                if let Some((x0, y0, x1, y1)) = pixel_range(&wanted, SIZE, SIZE) {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let (xi, yi) = (x as i32, y as i32);
+                            let coverage = shape_coverage(&shape, xi, yi) * mask.coverage(xi, yi);
+                            if coverage > 0.0 {
+                                let source = device_paint.at(x as f32 + 0.5, y as f32 + 0.5);
+                                slow.blend(x, y, source, coverage);
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(
+                fast.data == slow.data,
+                "round {round}: {shape:?} clipped by {clips:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn whole_image_conversion_matches_the_single_pixel_one() {
+        let mut pixmap = Pixmap::new(5, 4).unwrap();
+        let samples = [0.0, 0.2, 0.5, 0.999_999_9, 1.0, 1.5];
+        for (i, value) in pixmap.data.iter_mut().enumerate() {
+            *value = samples[(i * 7 + i / 3) % samples.len()];
+        }
+        let each: Vec<u8> = (0..4)
+            .flat_map(|y| (0..5).map(move |x| (x, y)))
+            .flat_map(|(x, y)| pixmap.pixel_rgba8(x, y))
+            .collect();
+        assert_eq!(pixmap.to_rgba8(), each);
+        assert_eq!(unit_to_byte(f32::NAN), 0);
+        assert_eq!(unit_to_byte(-1.0), 0);
+        assert_eq!(unit_to_byte(2.0), 255);
+        assert_eq!(unit_to_byte(0.5), 128);
     }
 }
