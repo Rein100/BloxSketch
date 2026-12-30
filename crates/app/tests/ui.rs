@@ -613,6 +613,9 @@ fn a_two_finger_pinch_zooms_and_the_leftover_finger_does_not_drag_anything() {
     // A fresh touch afterwards works normally: bring everything back into view and tap a shape.
     h.shell().with_controller(|c| c.fit_all());
     h.settle();
+    // The shell times presses with the real clock, not the test clock, and takes a press right after
+    // a pinch for the leftover finger. An optimised build gets here sooner than any hand could.
+    std::thread::sleep(Duration::from_millis(60));
     let (x, y) = h.screen_of_node("AddButton");
     assert!(
         x > 0.0 && x < 800.0 && y > 0.0 && y < 400.0,
@@ -1080,4 +1083,21 @@ fn the_menu_uses_two_columns_on_a_wide_window() {
         buttons.iter().any(|b| b.2 - b.0 > 200),
         "the buttons are the left-hand column: {buttons:?}"
     );
+}
+
+#[test]
+fn a_selected_object_gets_an_outline_and_handles_on_the_canvas() {
+    const SELECTION_BLUE: [u8; 3] = [13, 153, 255];
+    let h = Harness::new("selection", (800, 360), 1.0);
+    h.open_demo();
+    let region = (80, 0, 500, 360);
+    let before = h.snapshot("1-nothing-selected");
+    assert!(before.colour_boxes(SELECTION_BLUE, 3, region).is_empty());
+
+    let (x, y) = h.screen_of_node("Card");
+    h.click(x, y);
+    assert_eq!(h.selected_names(), vec!["Card".to_string()]);
+    let after = h.snapshot("2-selected");
+    let blue = after.colour_boxes(SELECTION_BLUE, 3, region);
+    assert!(!blue.is_empty(), "outline and handles are drawn");
 }
