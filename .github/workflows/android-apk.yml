@@ -1,4 +1,5 @@
-# GitHub Actions | .github/workflows/android-apk.yml | builds a debug BloxSketch.apk in the cloud | ubuntu runner, aarch64-linux-android
+# GitHub Actions | .github/workflows/android-apk.yml | builds BloxSketch.apk (release) in the cloud | ubuntu runner, aarch64-linux-android
+# Upload bloxsketch-src.zip to the root of the repository and it is built instead of the loose files.
 name: Android APK
 
 on:
@@ -6,12 +7,78 @@ on:
   push:
     branches: [main]
 
+env:
+  # Test signing key for installing on your own phone (password "android", as Android's debug key).
+  # Every build is signed with it, so a new APK installs over the old one and keeps your projects.
+  # Do not use it for a store release; keep the repository private.
+  TEST_KEYSTORE_BASE64: |
+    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
+    JxA=
+
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: Pick the sources to build
+        run: |
+          if [ -f bloxsketch-src.zip ]; then
+            rm -rf _src
+            unzip -q bloxsketch-src.zip -d _src
+            test -f _src/Cargo.toml || { echo "bloxsketch-src.zip has no Cargo.toml at its top level"; exit 1; }
+            echo "SRC=$PWD/_src" >> "$GITHUB_ENV"
+            echo "Building from bloxsketch-src.zip"
+          else
+            echo "SRC=$PWD" >> "$GITHUB_ENV"
+            echo "Building from the files in the repository"
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -23,27 +90,23 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android
 
-      - name: Show the Android SDK and NDK of this runner
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-          ls "$ANDROID_HOME/ndk" || true
-
       - name: Install cargo-apk
-        run: cargo +stable install cargo-apk --locked
+        run: cargo +stable install cargo-apk --version 0.10.0 --locked
 
       - name: Build the APK
-        working-directory: crates/app
         run: |
+          echo "$TEST_KEYSTORE_BASE64" | tr -d ' \n' | base64 -d > "$RUNNER_TEMP/test.p12"
           export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_NDK_HOME}"
-          cargo +1.91.1 apk build --target aarch64-linux-android --lib
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/test.p12"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
+          cd "$SRC/crates/app"
+          cargo +1.91.1 apk build --release --target aarch64-linux-android --lib
 
-      - name: Find the APK
-        run: find . -name '*.apk' -print
+      - name: APK size
+        run: find "$SRC/target" -name '*.apk' -exec ls -lh {} +
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BloxSketch-debug-apk
-          path: "**/target/**/apk/*.apk"
+          name: BloxSketch-apk
+          path: ${{ env.SRC }}/target/release/apk/BloxSketch.apk
           if-no-files-found: error
